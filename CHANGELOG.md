@@ -1,0 +1,76 @@
+# Changelog
+
+All notable changes to this add-on are recorded here. Dates are approximate
+(reconstructed from development history; there was no prior changelog).
+
+## 1.2.1
+
+Added
+- Add-on icon (`icon.png` / `logo.png`).
+
+Fixed
+- Removed the hardcoded `io.hass.version` (and other `io.hass.*`) LABELs from the
+  Dockerfile. The supervisor injects these itself and `config.yaml` `version:` is
+  authoritative; the hand-set label competed with the supervisor's value and is
+  the likely cause of the "upgrading 1.0.0 -> 1.0.0" dialog. Not verified against
+  a live supervisor.
+
+Note
+- If the upgrade dialog still shows the wrong version, the old image is cached:
+  uninstall the add-on, reload the local repository (or restart Supervisor), then
+  install fresh rather than upgrading in place.
+
+## 1.2.0
+
+Added
+- Friendly sensor names. For fields GivTCP exposes, names are taken from
+  GivTCP's own `read.py` mapping (britkat1980/giv_tcp), e.g. `v_ac1` ->
+  "Grid Voltage", `battery_soc` -> "SOC". Fields GivTCP does not name fall back
+  to a derived title-cased name (e.g. `v_cell_01` -> "Cell 01 Voltage"); these
+  are generated, not GivTCP names.
+- `object_id` in discovery payloads so entity IDs stay stable regardless of the
+  friendly name.
+
+Known limitations
+- ~81 of ~378 fields have a GivTCP name; the rest use derived names.
+- GivTCP name extraction takes the first assignment per field; GivTCP's
+  context-dependent reuse of some names is not fully reproduced. Not verified
+  against a running GivTCP instance.
+
+## 1.1.0
+
+Fixed
+- Build failure on Supervisor 2026.04.0+: `BUILD_FROM` is no longer supplied and
+  `build.yaml` is no longer read. Base image is now pinned with an explicit
+  `FROM` in the Dockerfile; `build.yaml` removed.
+- Battery cell temperature reported ~333 degC. Cause: the library maps
+  temperature to IR76-79, but this dongle's page carries cell voltages through
+  IR60-83 and the real per-cell temperatures at IR90-113. Battery map corrected
+  (capture-anchored). Pack reports 24 cells / 24 temperatures, not 16.
+- Cell voltages displayed as integers. Added `suggested_display_precision` to
+  discovery payloads (milli -> 3, centi -> 2, deci -> 1) so Home Assistant does
+  not round.
+- Incorrect `%` unit on `pf_limit_load_*` / `pf_limit_pf_*` (added by a naming
+  heuristic; the library assigns no unit). Unit removed; type corrected
+  `int16` -> `uint16` to match the library. `p_export_limit` unit corrected
+  `%` -> `W`.
+
+Notes
+- `pf_limit_*` scaling is unconfirmed. Values left raw/unitless rather than
+  guessed (e.g. a raw 20000 is likely an encoded power factor, but this is not
+  verified).
+
+## 1.0.0
+
+Initial packaging. Did not build successfully on Supervisor 2026.04.0+ (see the
+`BUILD_FROM` fix in 1.1.0), so this version was never a working install.
+
+Included
+- Read-only listener on TCP 7654 for the GivEnergy dongle's plaintext upload.
+- Decoder reusing the register maps from the standalone monitor script.
+- MQTT publishing with Home Assistant discovery: inverter device, per-meter
+  devices, per-battery-pack devices; meters/packs grouped under the inverter via
+  `via_device`.
+- GUI-configurable MQTT host, port, username, password, TLS, TLS-insecure, plus
+  listen port, heartbeat toggle, topics, prefix, publish interval, log level.
+- No writes to the inverter, no upstream forwarding to GivEnergy.

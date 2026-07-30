@@ -1,0 +1,55 @@
+name: GivEnergy MQTT Telemetry
+version: "1.2.1"
+slug: ge_mqtt
+description: >-
+  Read-only passive collector for GivEnergy dongles. Listens for the dongle's
+  cloud upload on port 7654, decodes it, and publishes to MQTT with Home
+  Assistant discovery (inverter, meters, battery packs). Complements GivTCP,
+  especially in light mode. Does not write to the inverter or forward upstream.
+url: "https://example.local/givenergy-mqtt"
+arch:
+  - aarch64
+  - amd64
+  - armv7
+init: false
+
+# Expose the dongle's cloud port. The dongle must be redirected here
+# (local DNS override of comms.givenergy.cloud, or a firewall redirect).
+ports:
+  "7654/tcp": 7654
+ports_description:
+  "7654/tcp": "GivEnergy dongle upload (redirect comms.givenergy.cloud to this host)"
+
+# Allow the add-on to reach the MQTT broker add-on and be auto-configured
+services:
+  - "mqtt:need"
+
+options:
+  mqtt_host: "core-mosquitto"
+  mqtt_port: 1883
+  mqtt_username: ""
+  mqtt_password: ""
+  mqtt_tls: false
+  mqtt_tls_insecure: false
+  listen_port: 7654
+  heartbeat: true
+  discovery_prefix: "homeassistant"
+  base_topic: "givenergy"
+  device_prefix: "GivEnergy"
+  publish_interval: 0
+  log_level: "info"
+
+schema:
+  mqtt_host: str
+  mqtt_port: port
+  mqtt_username: str?
+  mqtt_password: password?
+  mqtt_tls: bool
+  mqtt_tls_insecure: bool
+  listen_port: port
+  heartbeat: bool
+  discovery_prefix: str
+  base_topic: str
+  device_prefix: str
+  publish_interval: int(0,3600)
+  log_level: list(debug|info|warn|error)

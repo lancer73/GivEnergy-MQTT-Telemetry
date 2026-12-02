@@ -472,6 +472,7 @@ def parse_frame(h):
     if len(p) < 22:
         return {"type": "SHORT"}
     addr = p[18]; func = p[19]
+    adapter = p[0:10].decode("latin1", "replace").strip("\x00")
     body = p[20:-2]
     inv = body[0:10].decode("latin1", "replace").strip("\x00")
     base = struct.unpack(">H", body[10:12])[0]
@@ -481,7 +482,7 @@ def parse_frame(h):
     for i in range(count):
         if (i + 1) * 2 <= len(rd):
             regs[base + i] = struct.unpack(">H", rd[i * 2:i * 2 + 2])[0]
-    return {"type": "T", "addr": addr, "func": func, "inv": inv,
+    return {"type": "T", "addr": addr, "func": func, "inv": inv, "adapter": adapter,
             "base": base, "count": count, "regs": regs}
 
 

@@ -129,7 +129,25 @@ def precision_for(conv):
     return 0
 
 
-def uniq(device, field):
+def inverter_key(rec):
+    """Stable per-inverter key: inverter serial, else dongle serial, sanitised.
+
+    Every transparent frame (inverter, meters, battery packs, BCU) carries the
+    serial of the inverter it came from, so this separates multiple inverters.
+    """
+    for s in (rec.get("inv_serial", ""), rec.get("adapter_serial", "")):
+        s = "".join(ch for ch in s if ch.isalnum())
+        if len(s) >= 6:
+            return s.lower()
+    return "unknown"
+
+
+def uniq(serial, device, field):
+    return "givenergy_%s_%s_%s" % (serial, device, field)
+
+
+def legacy_uniq(device, field):
+    # pre-2.0.0 IDs, not keyed per inverter
     return "givenergy_%s_%s" % (device, field)
 
 
@@ -140,9 +158,9 @@ def uniq(device, field):
 class Bridge:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.discovered = set()      # (device, field) already announced
-        self.device_serial = {}      # device -> serial (for names/ids)
-        self.last_pub = {}           # (device, field) -> ts, for throttling
+        self.discovered = set()      # (serial, device, field) already announced
+        self.legacy_cleared = set()  # (device, field) pre-2.0.0 configs removed
+        self.last_pub = {}           # (serial, device, field) -> ts, for throttling
         self.lock = threading.Lock()
         self._api2 = False
         try:
@@ -184,9 +202,8 @@ class Bridge:
 
     # ----- device identity -----
 
-    def device_block(self, device):
+    def device_block(self, serial, device):
         prefix = self.cfg["device_prefix"]
-        serial = self.device_serial.get(device, "")
         names = {
             "inverter": "%s Inverter" % prefix,
             "meter1": "%s Meter 1" % prefix,
@@ -195,17 +212,18 @@ class Bridge:
         for n in range(1, 7):
             names["battery%d" % n] = "%s Battery Pack %d" % (prefix, n)
         name = names.get(device, "%s %s" % (prefix, device))
-        if serial:
-            name = "%s (%s)" % (name, serial)
-        ident = "givenergy_%s" % device
+        name = "%s (%s)" % (name, serial.upper())
+        ident = "givenergy_%s_%s" % (serial, device)
         block = {
             "identifiers": [ident],
             "name": name,
             "manufacturer": "GivEnergy",
         }
-        # group meters/batteries under the inverter via via_device
+        if device == "inverter":
+            block["serial_number"] = serial.upper()
+        # group meters/batteries under their own inverter via via_device
         if device != "inverter":
-            block["via_device"] = "givenergy_inverter"
+            block["via_device"] = "givenergy_%s_inverter" % serial
         if device == "inverter":
             block["model"] = "Hybrid inverter (three-phase)"
         elif device.startswith("meter"):
@@ -216,21 +234,28 @@ class Bridge:
 
     # ----- discovery -----
 
-    def announce(self, device, field, unit, conv=None):
-        key = (device, field)
+    def announce(self, serial, device, field, unit, conv=None):
+        key = (serial, device, field)
         if key in self.discovered:
             return
+        # Remove the pre-2.0.0 retained discovery config for this field, so
+        # the old shared (overlapping) entity disappears instead of going stale.
+        if (device, field) not in self.legacy_cleared:
+            old = "%s/sensor/%s/config" % (self.cfg["discovery_prefix"],
+                                            legacy_uniq(device, field))
+            self.client.publish(old, "", retain=True)
+            self.legacy_cleared.add((device, field))
         dc, sc, uom = sensor_meta(field, unit)
-        obj_id = uniq(device, field)
+        obj_id = uniq(serial, device, field)
         disc_topic = "%s/sensor/%s/config" % (self.cfg["discovery_prefix"], obj_id)
-        state_topic = "%s/%s/%s" % (self.cfg["base_topic"], device, field)
+        state_topic = "%s/%s/%s/%s" % (self.cfg["base_topic"], serial, device, field)
         payload = {
             "name": friendly(field),
             "unique_id": obj_id,
             "object_id": obj_id,
             "state_topic": state_topic,
             "availability_topic": self.avail_topic,
-            "device": self.device_block(device),
+            "device": self.device_block(serial, device),
         }
         if uom:
             payload["unit_of_measurement"] = uom
@@ -247,19 +272,17 @@ class Bridge:
 
     def publish_record(self, rec):
         device = rec["device"]
-        # capture serial for the inverter device name
-        if device == "inverter" and rec.get("fields", {}).get("serial_number"):
-            self.device_serial["inverter"] = rec["fields"]["serial_number"]
+        serial = inverter_key(rec)
         now = time.time()
         interval = self.cfg.get("publish_interval", 0)
         convs = rec.get("convs", {})
         for field, val in rec["fields"].items():
             unit = rec["units"].get(field, "")
-            key = (device, field)
+            key = (serial, device, field)
             if interval and key in self.last_pub and (now - self.last_pub[key]) < interval:
                 continue
-            self.announce(device, field, unit, convs.get(field))
-            state_topic = "%s/%s/%s" % (self.cfg["base_topic"], device, field)
+            self.announce(serial, device, field, unit, convs.get(field))
+            state_topic = "%s/%s/%s/%s" % (self.cfg["base_topic"], serial, device, field)
             if isinstance(val, bool):
                 out = "ON" if val else "OFF"
             else:

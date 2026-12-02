@@ -63,7 +63,7 @@ All options are set in the add-on's Configuration tab:
 | `listen_port` | Port to receive the dongle (default 7654). |
 | `heartbeat` | Answer the dongle's heartbeats to keep it connected. |
 | `discovery_prefix` | HA discovery prefix (default `homeassistant`). |
-| `base_topic` | MQTT topic root for state (default `givenergy`). |
+| `base_topic` | MQTT topic root for state (default `givenergy`). State is published under `<base_topic>/<inverter serial>/...`. |
 | `device_prefix` | Friendly-name prefix for the created devices. |
 | `publish_interval` | Minimum seconds between publishes per field (0 = every frame). Raise to reduce broker traffic. |
 | `log_level` | `debug` / `info` / `warn` / `error`. |
@@ -91,3 +91,25 @@ the inverter display before relying on it.
 - **Battery pack 1..N**: per-cell voltages and pack temperatures.
 
 Meters and battery packs are linked under the inverter device via `via_device`.
+
+## Multiple inverters
+
+All IDs and topics are keyed on the inverter serial number, which is present in
+every frame (inverter, meter and battery pages alike), so each inverter gets its
+own set of devices. If the inverter serial is missing, the dongle serial is used.
+
+- State topic: `<base_topic>/<serial>/<device>/<field>`, e.g.
+  `givenergy/tc2337g165/meter1/v_phase_1`
+- Unique ID / object ID: `givenergy_<serial>_<device>_<field>`
+- Device names include the serial, e.g. `GivEnergy Meter 1 (TC2337G165)`
+
+Each dongle opens its own connection to the add-on; redirect every dongle to it.
+
+### Upgrading from 1.x
+
+1.x used IDs and topics without a serial (`givenergy_meter1_v_phase_1`,
+`givenergy/meter1/v_phase_1`). From 2.0.0, Home Assistant creates new entities
+with new entity IDs. On first publish the add-on clears each old retained
+discovery config, so the old entities are removed instead of left stale. History
+and long-term statistics stay attached to the old entity IDs and are not carried
+over; dashboards, automations and Energy dashboard sources must be re-pointed.

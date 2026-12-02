@@ -106,4 +106,4 @@ def decode_record(frame_hex):
         return None
     return {"device": dev, "addr": addr, "func": func, "base": base,
             "fields": fields, "units": units, "convs": convs,
-            "inv_serial": d.get("inv", "")}
+            "inv_serial": d.get("inv", ""), "adapter_serial": d.get("adapter", "")}

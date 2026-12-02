@@ -3,6 +3,21 @@
 All notable changes to this add-on are recorded here. Dates are approximate
 (reconstructed from development history; there was no prior changelog).
 
+## [2.1.0] - 2026-12-02
+
+### Added
+- `ge_monitor.py listen` redacts serial numbers by default: dongle, inverter,
+  BMS and battery-pack serials are replaced with stable same-length pseudonyms
+  (e.g. `TC2337G165` -> `TC0000X001`) in the log and console, so captures can be
+  shared. The dongle still receives its original bytes. `--no-redact` disables it.
+- `ge_monitor.py redact` to pseudonymise an existing capture log.
+
+### Notes
+- Only serials in the GivEnergy format (2 letters, 4 digits, letter, 3 digits)
+  are redacted. Frame CRCs no longer match after redaction; the decoder does
+  not check them.
+- No change to the add-on's runtime behaviour.
+
 ## [2.0.0] - 2026-12-02
 
 ### Changed

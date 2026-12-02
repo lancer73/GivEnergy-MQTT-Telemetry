@@ -92,6 +92,22 @@ the inverter display before relying on it.
 
 Meters and battery packs are linked under the inverter device via `via_device`.
 
+## Making a capture for troubleshooting
+
+`ge_monitor.py` in this repository is a standalone listener that logs the raw
+dongle frames. Stop the add-on (or point the DNS override at another machine),
+then run:
+
+```
+python3 ge_monitor.py listen --port 7654 --log capture.log
+```
+
+Serial numbers (dongle, inverter, BMS and battery packs) are redacted by
+default: each is replaced by a stable pseudonym such as `TC0000X001`, keeping
+the two-letter type prefix. Only serials in the GivEnergy format (two letters,
+four digits, a letter, three digits) are matched; check the log before sharing
+it. To redact a log made earlier: `python3 ge_monitor.py redact capture.log`.
+
 ## Multiple inverters
 
 All IDs and topics are keyed on the inverter serial number, which is present in

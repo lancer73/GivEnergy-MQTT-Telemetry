@@ -3,6 +3,25 @@
 All notable changes to this add-on are recorded here. Dates are approximate
 (reconstructed from development history; there was no prior changelog).
 
+## [2.0.0] - 2026-12-02
+
+### Changed
+- **Breaking:** entity IDs, device identifiers and MQTT state topics are now
+  keyed on the inverter serial number, so multiple inverters no longer overlap.
+  Unique/object ID `givenergy_<serial>_<device>_<field>`, state topic
+  `<base_topic>/<serial>/<device>/<field>`, device names include the serial.
+  The serial is read from each frame (present in inverter, meter and battery
+  pages); the dongle serial is used as fallback.
+- Meters and battery packs are linked (`via_device`) to their own inverter.
+
+### Added
+- Inverter device carries `serial_number` in its discovery device block.
+
+### Removed
+- Retained 1.x discovery configs (`givenergy_<device>_<field>`) are cleared on
+  first publish of each field, so old overlapping entities are removed rather
+  than left stale. History and statistics of those entities are not migrated.
+
 ## 1.2.1
 
 Added

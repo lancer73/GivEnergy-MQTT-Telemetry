@@ -129,17 +129,20 @@ def precision_for(conv):
     return 0
 
 
-def inverter_key(rec):
-    """Stable per-inverter key: inverter serial, else dongle serial, sanitised.
+def clean_serial(s):
+    s = "".join(ch for ch in s if ch.isalnum())
+    return s.lower() if len(s) >= 6 else ""
 
-    Every transparent frame (inverter, meters, battery packs, BCU) carries the
-    serial of the inverter it came from, so this separates multiple inverters.
+
+def inverter_key(rec):
+    """2.0.0 key: the frame's own serial, else dongle serial, sanitised.
+
+    Only correct where every frame carries the inverter serial (seen on Gen3).
+    On AIO systems battery/BCU frames carry their own serial; Bridge.resolve_serial
+    is used instead. Kept for fallback and for cleaning up 2.0.0 discovery configs.
     """
-    for s in (rec.get("inv_serial", ""), rec.get("adapter_serial", "")):
-        s = "".join(ch for ch in s if ch.isalnum())
-        if len(s) >= 6:
-            return s.lower()
-    return "unknown"
+    return (clean_serial(rec.get("inv_serial", ""))
+            or clean_serial(rec.get("adapter_serial", "")) or "unknown")
 
 
 def uniq(serial, device, field):
@@ -160,6 +163,9 @@ class Bridge:
         self.cfg = cfg
         self.discovered = set()      # (serial, device, field) already announced
         self.legacy_cleared = set()  # (device, field) pre-2.0.0 configs removed
+        self.v200_cleared = set()    # (key, device, field) wrongly keyed 2.0.0 configs removed
+        self.removed_cleared = set() # (serial, device) whose dropped t_cell_13..24 configs were removed
+        self.dongle_inverter = {}    # dongle serial -> inverter serial (from addr 0x11 frames)
         self.last_pub = {}           # (serial, device, field) -> ts, for throttling
         self.lock = threading.Lock()
         self._api2 = False
@@ -234,10 +240,24 @@ class Bridge:
 
     # ----- discovery -----
 
-    def announce(self, serial, device, field, unit, conv=None):
+    def announce(self, serial, device, field, unit, conv=None, v200=None):
         key = (serial, device, field)
         if key in self.discovered:
             return
+        # 2.0.0 keyed AIO battery packs on their own serial; remove those configs.
+        if v200 and v200 != serial and (v200, device, field) not in self.v200_cleared:
+            old = "%s/sensor/%s/config" % (self.cfg["discovery_prefix"],
+                                            uniq(v200, device, field))
+            self.client.publish(old, "", retain=True)
+            self.v200_cleared.add((v200, device, field))
+        # 1.1.0-2.0.0 published t_cell_13..24, which are not this pack's sensors.
+        if device.startswith("battery") and (serial, device) not in self.removed_cleared:
+            for n in range(13, 25):
+                for k in {serial, v200} - {None}:
+                    self.client.publish("%s/sensor/%s/config" % (
+                        self.cfg["discovery_prefix"], uniq(k, device, "t_cell_%02d" % n)),
+                        "", retain=True)
+            self.removed_cleared.add((serial, device))
         # Remove the pre-2.0.0 retained discovery config for this field, so
         # the old shared (overlapping) entity disappears instead of going stale.
         if (device, field) not in self.legacy_cleared:
@@ -270,9 +290,29 @@ class Bridge:
 
     # ----- publish -----
 
+    def resolve_serial(self, rec):
+        """Inverter key for a record, attributed via the dongle it came from.
+
+        The inverter serial is learned from the dongle's inverter frames (addr
+        0x11). Returns None until that is known, so battery/BCU frames that carry
+        their own serial are not published under it.
+        """
+        dongle = clean_serial(rec.get("adapter_serial", ""))
+        if not dongle:
+            return inverter_key(rec)
+        if rec.get("addr") == 0x11:
+            inv = clean_serial(rec.get("inv_serial", ""))
+            if inv:
+                self.dongle_inverter[dongle] = inv
+        return self.dongle_inverter.get(dongle)
+
     def publish_record(self, rec):
         device = rec["device"]
-        serial = inverter_key(rec)
+        serial = self.resolve_serial(rec)
+        if serial is None:
+            log(self.cfg, "debug", "skip %s frame: inverter serial for dongle not known yet" % device)
+            return
+        v200 = inverter_key(rec)
         now = time.time()
         interval = self.cfg.get("publish_interval", 0)
         convs = rec.get("convs", {})
@@ -281,7 +321,7 @@ class Bridge:
             key = (serial, device, field)
             if interval and key in self.last_pub and (now - self.last_pub[key]) < interval:
                 continue
-            self.announce(serial, device, field, unit, convs.get(field))
+            self.announce(serial, device, field, unit, convs.get(field), v200)
             state_topic = "%s/%s/%s/%s" % (self.cfg["base_topic"], serial, device, field)
             if isinstance(val, bool):
                 out = "ON" if val else "OFF"

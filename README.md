@@ -81,6 +81,20 @@ captures; a few remain best-effort. Values that could not be confidently mapped
 are omitted rather than mislabelled. If a value looks wrong, cross-check against
 the inverter display before relying on it.
 
+## Tested hardware
+
+Based on captures from two installations; anything else is untested.
+
+- **Gen3 three-phase hybrid** (current dongle): inverter, two meters and six
+  battery packs decoded.
+- **Gen1 AIO + Gateway** (WiFi dongles, also plaintext): each unit gets its own
+  devices; AIO battery packs (24 cells, 12 temperatures) decoded. Not decoded
+  yet: Gateway pages IR1600-1900 and the AIO battery controller pages.
+- **WiFi 6 dongle** (Hi-Flying HF-WE200, firmware 1.00.04): in one report it
+  connected to neither this add-on nor the GivEnergy cloud after the DNS
+  redirect; cause unknown. Its web interface's network page shows the Server
+  Address and Port it uses.
+
 ## Entities created
 
 - **Inverter**: PV/AC voltages and currents, frequency, battery voltage/SOC,
@@ -91,6 +105,22 @@ the inverter display before relying on it.
 - **Battery pack 1..N**: per-cell voltages and pack temperatures.
 
 Meters and battery packs are linked under the inverter device via `via_device`.
+
+## Making a capture for troubleshooting
+
+`ge_monitor.py` in this repository is a standalone listener that logs the raw
+dongle frames. Stop the add-on (or point the DNS override at another machine),
+then run:
+
+```
+python3 ge_monitor.py listen --port 7654 --log capture.log
+```
+
+Serial numbers (dongle, inverter, BMS and battery packs) are redacted by
+default: each is replaced by a stable pseudonym such as `TC0000X001`, keeping
+the two-letter type prefix. Only serials in the GivEnergy format (two letters,
+four digits, a letter, three digits) are matched; check the log before sharing
+it. To redact a log made earlier: `python3 ge_monitor.py redact capture.log`.
 
 ## Multiple inverters
 

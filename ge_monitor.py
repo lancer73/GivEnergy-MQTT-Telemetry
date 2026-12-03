@@ -20,12 +20,20 @@ Run it in either mode:
       - --no-heartbeat: pure sinkhole (don't answer heartbeats; dongle will
                         reconnect-loop). Default is to answer heartbeats.
       - --quiet       : log only, no per-frame console output
+      - --no-redact   : keep real serial numbers in log and console. By
+                        default serials are replaced with stable pseudonyms
+                        (e.g. TC2337G165 -> TC0000X001) so a capture can be
+                        shared. The dongle still receives its original bytes.
 
   DECODE (offline, replay a saved log — same as the old ge_decode.py):
     python3 ge_monitor.py decode capture.log
     python3 ge_monitor.py decode capture.log --all
     python3 ge_monitor.py decode capture.log --only 0x01
     python3 ge_monitor.py decode capture.log --csv out.csv
+
+  REDACT (pseudonymise serials in an existing log, e.g. one made before
+  redaction existed or with --no-redact):
+    python3 ge_monitor.py redact capture.log [-o capture.redacted.log]
 
 SAFETY (unchanged from the originals)
   * Read-only. Never writes to the inverter, never emits a register-write frame.
@@ -47,6 +55,7 @@ PROVENANCE / CONFIDENCE OF THE REGISTER MAPS
 
 import argparse
 import csv
+import re
 import socket
 import struct
 import sys
@@ -364,15 +373,16 @@ METER_IR = {
 
 # Battery pack page (devices 0x50-0x55). CAPTURE-ANCHORED, not library-absolute:
 # the library places temps at IR76-79, but this dongle's page carries cell
-# voltages through IR60-83 and the actual per-cell temperatures at IR90-113
-# (verified: IR76-79 read identical to the voltage block ~3328mV, i.e. NOT temp;
-# IR90-113 read ~28-30 C which is plausible). Cell/temp count is up to 24.
+# voltages through IR60-83 and 12 temperature sensors at IR90-101
+# (verified: IR76-79 read identical to the voltage block ~3328mV, i.e. NOT temp).
+# IR102-113 are not this pack's: on Gen3 they equal the next pack's IR90-101,
+# on AIO they are zero (verified against Gen3 and AIO captures).
 BATTERY_IR = {
     **{60 + i: ("v_cell_%02d" % (i + 1), "milli", "V") for i in range(24)},   # IR60-83
-    **{90 + i: ("t_cell_%02d" % (i + 1), "deci", "C") for i in range(24)},    # IR90-113
+    **{90 + i: ("t_cell_%02d" % (i + 1), "deci", "C") for i in range(12)},    # IR90-101
 }
 # Only the ranges above are trusted; everything else on the page is shown raw.
-BATTERY_VERIFIED_MAX = 113
+BATTERY_VERIFIED_MAX = 101
 
 # ---------------------------------------------------------------------------
 # CAPTURE-ANCHORED three-phase maps (device 0x11, 1000-series pages).
@@ -650,7 +660,42 @@ def frame_fid(h):
     return b[7] if len(b) > 7 else None
 
 
-def handle_client(conn, peer, logfile, send_heartbeat, console, raw_console):
+SERIAL_RE = re.compile(rb"[A-Z]{2}[0-9]{4}[A-Z][0-9]{3}")
+
+
+class Redactor:
+    """Replace GivEnergy serials with stable, same-length pseudonyms.
+
+    Matches the serial format (2 letters, 4 digits, letter, 3 digits) anywhere
+    in a frame: dongle (WT...), inverter (TC/SA/CE...), BMS (HB...) and battery
+    pack (HY...) serials. The 2-letter type prefix is kept; the rest becomes
+    0000X<nnn>, e.g. TC2337G165 -> TC0000X001. The same serial always gets the
+    same pseudonym within one run, so multiple units stay distinguishable.
+    Length is preserved so frames still parse; frame CRCs no longer match
+    (the decoder does not check them). Serials in any other format are NOT
+    redacted.
+    """
+
+    def __init__(self):
+        self.map = {}
+        self.lock = threading.Lock()
+
+    def _sub(self, m):
+        s = m.group()
+        with self.lock:
+            if s not in self.map:
+                self.map[s] = s[:2] + b"0000X%03d" % (len(self.map) + 1)
+            return self.map[s]
+
+    def frame(self, h):
+        """Redact a frame given as hex; returns hex."""
+        return SERIAL_RE.sub(self._sub, bytes.fromhex(h)).hex()
+
+    def text(self, t):
+        return SERIAL_RE.sub(self._sub, t.encode("latin1")).decode("latin1")
+
+
+def handle_client(conn, peer, logfile, send_heartbeat, console, raw_console, redactor=None):
     fb = FrameBuffer()
     print("[%s] connection from %s:%d" % (_ts(), peer[0], peer[1]))
     lf = open(logfile, "ab") if logfile else None
@@ -662,12 +707,14 @@ def handle_client(conn, peer, logfile, send_heartbeat, console, raw_console):
             data = conn.recv(4096)
             if not data:
                 break
-            for h in fb.feed(data):
+            for raw in fb.feed(data):
+                # log and display the redacted frame; the dongle gets the original
+                h = redactor.frame(raw) if redactor else raw
                 if lf:
                     lf.write(("%s RX %s\n" % (_ts(), h)).encode()); lf.flush()
                 fid = frame_fid(h)
                 if fid == FID_HEARTBEAT and send_heartbeat:
-                    conn.sendall(bytes.fromhex(h))  # echo heartbeat
+                    conn.sendall(bytes.fromhex(raw))  # echo heartbeat
                     if lf:
                         lf.write(("%s TX(hb) %s\n" % (_ts(), h)).encode()); lf.flush()
                 # console output
@@ -710,14 +757,16 @@ def run_listen(args):
     srv.listen(5)
     mode = "heartbeat-ack" if send_hb else "sinkhole(no-hb)"
     out = ("decoded" if not args.raw else "raw") if console else "log-only"
-    print("[%s] listening on %s:%d  mode=%s  output=%s  log=%s" %
-          (_ts(), args.host, args.port, mode, out, args.log or "(none)"))
+    redactor = None if args.no_redact else Redactor()
+    print("[%s] listening on %s:%d  mode=%s  output=%s  log=%s  serials=%s" %
+          (_ts(), args.host, args.port, mode, out, args.log or "(none)",
+           "redacted" if redactor else "NOT redacted"))
     print("[%s] point DNS for comms.givenergy.cloud at this host to capture." % _ts())
     try:
         while True:
             conn, peer = srv.accept()
             threading.Thread(target=handle_client,
-                             args=(conn, peer, args.log, send_hb, console, args.raw),
+                             args=(conn, peer, args.log, send_hb, console, args.raw, redactor),
                              daemon=True).start()
     except KeyboardInterrupt:
         print("\n[%s] shutting down" % _ts())
@@ -765,6 +814,25 @@ def run_decode(args):
         print("\nWrote %d rows to %s" % (len(csv_by_ts), args.csv), file=sys.stderr)
 
 
+def run_redact(args):
+    """Redact serials in an existing capture log (frames and text lines)."""
+    out = args.output or args.logfile + ".redacted"
+    red = Redactor()
+    frame_re = re.compile(r"^(.* (?:RX|TX\(hb\)) )([0-9a-fA-F]+)(\s*)$")
+    with open(args.logfile, errors="ignore") as fi, open(out, "w") as fo:
+        for line in fi:
+            m = frame_re.match(line)
+            if m:
+                try:
+                    line = m.group(1) + red.frame(m.group(2)) + m.group(3)
+                except ValueError:
+                    line = red.text(line)
+            else:
+                line = red.text(line)
+            fo.write(line)
+    print("Redacted %d distinct serial(s) -> %s" % (len(red.map), out), file=sys.stderr)
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -780,7 +848,14 @@ def main():
     pl.add_argument("--no-heartbeat", action="store_true", help="don't answer heartbeats (sinkhole)")
     pl.add_argument("--raw", action="store_true", help="print raw frame summaries, not decoded telemetry")
     pl.add_argument("--quiet", action="store_true", help="log only, no console output")
+    pl.add_argument("--no-redact", action="store_true",
+                    help="keep real serial numbers in log and console (default: redacted)")
     pl.set_defaults(func=run_listen)
+
+    pr = sub.add_parser("redact", help="redact serial numbers in an existing capture.log")
+    pr.add_argument("logfile")
+    pr.add_argument("-o", "--output", help="output file (default: <logfile>.redacted)")
+    pr.set_defaults(func=run_redact)
 
     pd = sub.add_parser("decode", help="decode a saved capture.log offline")
     pd.add_argument("logfile")

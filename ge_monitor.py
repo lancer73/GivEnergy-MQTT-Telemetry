@@ -373,15 +373,16 @@ METER_IR = {
 
 # Battery pack page (devices 0x50-0x55). CAPTURE-ANCHORED, not library-absolute:
 # the library places temps at IR76-79, but this dongle's page carries cell
-# voltages through IR60-83 and the actual per-cell temperatures at IR90-113
-# (verified: IR76-79 read identical to the voltage block ~3328mV, i.e. NOT temp;
-# IR90-113 read ~28-30 C which is plausible). Cell/temp count is up to 24.
+# voltages through IR60-83 and 12 temperature sensors at IR90-101
+# (verified: IR76-79 read identical to the voltage block ~3328mV, i.e. NOT temp).
+# IR102-113 are not this pack's: on Gen3 they equal the next pack's IR90-101,
+# on AIO they are zero (verified against Gen3 and AIO captures).
 BATTERY_IR = {
     **{60 + i: ("v_cell_%02d" % (i + 1), "milli", "V") for i in range(24)},   # IR60-83
-    **{90 + i: ("t_cell_%02d" % (i + 1), "deci", "C") for i in range(24)},    # IR90-113
+    **{90 + i: ("t_cell_%02d" % (i + 1), "deci", "C") for i in range(12)},    # IR90-101
 }
 # Only the ranges above are trusted; everything else on the page is shown raw.
-BATTERY_VERIFIED_MAX = 113
+BATTERY_VERIFIED_MAX = 101
 
 # ---------------------------------------------------------------------------
 # CAPTURE-ANCHORED three-phase maps (device 0x11, 1000-series pages).

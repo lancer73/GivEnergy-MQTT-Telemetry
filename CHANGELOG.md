@@ -3,7 +3,7 @@
 All notable changes to this add-on are recorded here. Dates are approximate
 (reconstructed from development history; there was no prior changelog).
 
-## [2.1.0] - 2026-12-02
+## [2.1.0] - 2026-12-03
 
 ### Added
 - `ge_monitor.py listen` redacts serial numbers by default: dongle, inverter,
@@ -12,11 +12,26 @@ All notable changes to this add-on are recorded here. Dates are approximate
   shared. The dongle still receives its original bytes. `--no-redact` disables it.
 - `ge_monitor.py redact` to pseudonymise an existing capture log.
 
+### Fixed
+- Battery packs on AIO systems were created as separate devices under their own
+  pack serial, linked to a non-existent inverter device (2.0.0). On AIO systems
+  battery and BCU frames carry the serial of the device they describe, not the
+  inverter's. Frames are now attributed via their dongle: the inverter serial is
+  learned from the dongle's inverter frames (bus address 0x11); frames that
+  arrive before it is known are skipped. Inverter and meter IDs are unchanged.
+  The wrongly keyed 2.0.0 discovery configs are removed.
+- Battery packs have 12 temperature sensors (IR90-101), not 24. IR102-113 hold
+  the next pack's readings on Gen3 and zeros on AIO, so `t_cell_13`..`t_cell_24`
+  showed another pack's temperatures or 0 degC. They are no longer published and
+  their retained discovery configs are removed.
+
+### Removed
+- Compiled `__pycache__/*.pyc` files committed by mistake; added `.gitignore`.
+
 ### Notes
 - Only serials in the GivEnergy format (2 letters, 4 digits, letter, 3 digits)
   are redacted. Frame CRCs no longer match after redaction; the decoder does
   not check them.
-- No change to the add-on's runtime behaviour.
 
 ## [2.0.0] - 2026-12-02
 

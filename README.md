@@ -81,6 +81,20 @@ captures; a few remain best-effort. Values that could not be confidently mapped
 are omitted rather than mislabelled. If a value looks wrong, cross-check against
 the inverter display before relying on it.
 
+## Tested hardware
+
+Based on captures from two installations; anything else is untested.
+
+- **Gen3 three-phase hybrid** (current dongle): inverter, two meters and six
+  battery packs decoded.
+- **Gen1 AIO + Gateway** (WiFi dongles, also plaintext): each unit gets its own
+  devices; AIO battery packs (24 cells, 12 temperatures) decoded. Not decoded
+  yet: Gateway pages IR1600-1900 and the AIO battery controller pages.
+- **WiFi 6 dongle** (Hi-Flying HF-WE200, firmware 1.00.04): in one report it
+  connected to neither this add-on nor the GivEnergy cloud after the DNS
+  redirect; cause unknown. Its web interface's network page shows the Server
+  Address and Port it uses.
+
 ## Entities created
 
 - **Inverter**: PV/AC voltages and currents, frequency, battery voltage/SOC,
